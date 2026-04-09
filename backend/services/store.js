@@ -34,7 +34,9 @@ export class Store {
   }
 
   async #writeJSON(filePath, data) {
-    await fs.writeFile(filePath, JSON.stringify(data, null, 2));
+    const tmp = filePath + '.tmp';
+    await fs.writeFile(tmp, JSON.stringify(data, null, 2));
+    await fs.rename(tmp, filePath);
   }
 
   async getConfig() {
@@ -79,9 +81,13 @@ export class Store {
       const jobs = await this.getJobs();
       const idx = jobs.findIndex((j) => j.id === id);
       if (idx === -1) throw new Error(`Job not found: ${id}`);
-      const job = { ...jobs[idx], ...updates, updatedAt: new Date().toISOString() };
-      delete job.id;
-      job.id = jobs[idx].id;
+      const job = {
+        ...jobs[idx],
+        ...updates,
+        id: jobs[idx].id,
+        createdAt: jobs[idx].createdAt,
+        updatedAt: new Date().toISOString(),
+      };
       jobs[idx] = job;
       await this.#writeJSON(this.#jobsPath, jobs);
       return job;
@@ -104,29 +110,32 @@ export class Store {
   }
 
   async saveResult(jobId, data) {
-    const dir = await this.#ensureResultsDir(jobId);
-    const now = new Date();
-    const result = {
-      id: crypto.randomUUID(),
-      jobId,
-      startedAt: data.startedAt ?? now.toISOString(),
-      finishedAt: data.finishedAt ?? now.toISOString(),
-      status: data.status,
-      excerpt: data.excerpt,
-      fullOutput: data.fullOutput,
-      sessionId: data.sessionId ?? null,
-      suggestedActions: data.suggestedActions ?? [],
-      followUps: [],
-    };
-    const filename = now.toISOString().replace(/:/g, '-').replace(/\.\d+Z$/, '') + '.json';
-    const filePath = path.join(dir, filename);
-    await this.#writeJSON(filePath, result);
+    return this.#withLock(async () => {
+      const dir = await this.#ensureResultsDir(jobId);
+      const now = new Date();
+      const result = {
+        id: crypto.randomUUID(),
+        jobId,
+        startedAt: data.startedAt ?? now.toISOString(),
+        finishedAt: data.finishedAt ?? now.toISOString(),
+        status: data.status,
+        excerpt: data.excerpt,
+        fullOutput: data.fullOutput,
+        sessionId: data.sessionId ?? null,
+        suggestedActions: data.suggestedActions ?? [],
+        followUps: [],
+      };
+      const timestamp = now.toISOString().replace(/:/g, '-').replace(/\.\d+Z$/, '');
+      const filename = `${timestamp}-${result.id}.json`;
+      const filePath = path.join(dir, filename);
+      await this.#writeJSON(filePath, result);
 
-    const latestPath = path.join(dir, 'latest.json');
-    try { await fs.unlink(latestPath); } catch {}
-    await fs.symlink(filePath, latestPath);
+      const latestPath = path.join(dir, 'latest.json');
+      try { await fs.unlink(latestPath); } catch {}
+      await fs.symlink(filePath, latestPath);
 
-    return result;
+      return result;
+    });
   }
 
   async getResults(jobId, limit = 50) {
@@ -160,57 +169,68 @@ export class Store {
   }
 
   async saveFollowUp(jobId, parentResultId, data) {
-    const dir = path.join(this.#resultsDir, jobId);
-    const parent = await this.getResult(jobId, parentResultId);
-    const now = new Date();
-    const followUp = {
-      id: crypto.randomUUID(),
-      jobId,
-      parentResultId,
-      startedAt: data.startedAt ?? now.toISOString(),
-      finishedAt: data.finishedAt ?? now.toISOString(),
-      status: data.status,
-      excerpt: data.excerpt,
-      fullOutput: data.fullOutput,
-      sessionId: data.sessionId ?? null,
-      suggestedActions: data.suggestedActions ?? [],
-      followUps: [],
-    };
-    parent.followUps.push(followUp);
+    return this.#withLock(async () => {
+      const dir = path.join(this.#resultsDir, jobId);
+      const parent = await this.getResult(jobId, parentResultId);
+      const now = new Date();
+      const followUp = {
+        id: crypto.randomUUID(),
+        jobId,
+        parentResultId,
+        startedAt: data.startedAt ?? now.toISOString(),
+        finishedAt: data.finishedAt ?? now.toISOString(),
+        status: data.status,
+        excerpt: data.excerpt,
+        fullOutput: data.fullOutput,
+        sessionId: data.sessionId ?? null,
+        suggestedActions: data.suggestedActions ?? [],
+        followUps: [],
+      };
+      parent.followUps.push(followUp);
 
-    const files = await fs.readdir(dir);
-    for (const f of files) {
-      if (f === 'latest.json') continue;
-      if (!f.endsWith('.json')) continue;
-      const filePath = path.join(dir, f);
-      const d = await this.#readJSON(filePath);
-      if (d.id === parentResultId) {
-        await this.#writeJSON(filePath, parent);
-        break;
+      const files = await fs.readdir(dir);
+      for (const f of files) {
+        if (f === 'latest.json') continue;
+        if (!f.endsWith('.json')) continue;
+        const filePath = path.join(dir, f);
+        const d = await this.#readJSON(filePath);
+        if (d.id === parentResultId) {
+          await this.#writeJSON(filePath, parent);
+          break;
+        }
       }
-    }
-    return followUp;
+      return followUp;
+    });
   }
 
   async cleanOldResults(retentionDays) {
-    const cutoff = new Date(Date.now() - retentionDays * 86400000);
-    try {
-      const jobDirs = await fs.readdir(this.#resultsDir);
-      for (const jobDir of jobDirs) {
-        const dir = path.join(this.#resultsDir, jobDir);
-        const stat = await fs.stat(dir);
-        if (!stat.isDirectory()) continue;
-        const files = await fs.readdir(dir);
-        for (const f of files) {
-          if (f === 'latest.json') continue;
-          if (!f.endsWith('.json')) continue;
-          const filePath = path.join(dir, f);
-          const data = await this.#readJSON(filePath);
-          if (new Date(data.finishedAt) < cutoff) {
-            await fs.unlink(filePath);
+    return this.#withLock(async () => {
+      const cutoff = new Date(Date.now() - retentionDays * 86400000);
+      try {
+        const jobDirs = await fs.readdir(this.#resultsDir);
+        for (const jobDir of jobDirs) {
+          const dir = path.join(this.#resultsDir, jobDir);
+          const stat = await fs.stat(dir);
+          if (!stat.isDirectory()) continue;
+          const files = await fs.readdir(dir);
+          for (const f of files) {
+            if (f === 'latest.json') continue;
+            if (!f.endsWith('.json')) continue;
+            const filePath = path.join(dir, f);
+            const data = await this.#readJSON(filePath);
+            if (new Date(data.finishedAt) < cutoff) {
+              await fs.unlink(filePath);
+            }
+          }
+          // Remove dangling latest.json symlink if its target no longer exists
+          const latestPath = path.join(dir, 'latest.json');
+          try {
+            await fs.access(latestPath);
+          } catch {
+            try { await fs.unlink(latestPath); } catch {}
           }
         }
-      }
-    } catch {}
+      } catch {}
+    });
   }
 }
