@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Command & Control</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Command & Control</h1>
+    <nav>
+      <a href="#/" class="nav-link active" data-view="jobs">Jobs</a>
+    </nav>
+  </header>
+
+  <main id="app">
+    <!-- Views rendered by app.js -->
+  </main>
+
+  <!-- New/Edit Job Modal -->
+  <dialog id="job-dialog">
+    <form id="job-form" method="dialog">
+      <h2 id="job-dialog-title">New Job</h2>
+
+      <label for="job-name">Name</label>
+      <input type="text" id="job-name" name="name" required>
+
+      <label for="job-prompt">Prompt</label>
+      <textarea id="job-prompt" name="prompt" rows="4" required></textarea>
+
+      <label for="job-cwd">Working Directory</label>
+      <input type="text" id="job-cwd" name="workingDirectory" required placeholder="/home/user/project">
+
+      <label for="job-cron">Schedule (cron)</label>
+      <div class="cron-row">
+        <input type="text" id="job-cron" name="cron" required placeholder="0 9 * * 1-5">
+        <select id="cron-presets">
+          <option value="">Custom</option>
+          <option value="0 * * * *">Every hour</option>
+          <option value="0 9 * * *">Daily at 9am</option>
+          <option value="0 9 * * 1-5">Weekdays at 9am</option>
+          <option value="0 9 * * 1">Monday at 9am</option>
+          <option value="0 9 1 * *">First of month at 9am</option>
+        </select>
+      </div>
+
+      <label for="job-actions">Suggested Actions (comma-separated)</label>
+      <input type="text" id="job-actions" name="suggestedActions" placeholder="Apply fix, Run tests">
+
+      <label>
+        <input type="checkbox" id="job-enabled" name="enabled" checked>
+        Enabled
+      </label>
+
+      <div class="dialog-buttons">
+        <button type="button" id="job-cancel">Cancel</button>
+        <button type="submit" id="job-submit">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Live Execution Modal -->
+  <dialog id="live-dialog">
+    <h2 id="live-title">Running...</h2>
+    <div id="live-output" class="output-stream"></div>
+    <div id="live-actions" class="actions-bar" hidden></div>
+    <div id="live-followup" class="followup-bar" hidden>
+      <input type="text" id="live-followup-input" placeholder="Ask a follow-up...">
+      <button id="live-followup-send">Send</button>
+    </div>
+    <button id="live-close" hidden>Close</button>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
