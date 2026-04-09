@@ -1,0 +1,44 @@
+.cc-panel-button {
+  /* Panel button styling */
+}
+
+.cc-badge {
+  background-color: #4fc3f7;
+  color: #1a1a2e;
+  border-radius: 8px;
+  font-size: 0.7em;
+  font-weight: bold;
+  padding: 1px 5px;
+  margin-left: 4px;
+}
+
+.cc-job-row {
+  spacing: 8px;
+}
+
+.cc-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  margin-right: 8px;
+}
+
+.cc-status-success { background-color: #66bb6a; }
+.cc-status-error { background-color: #ef5350; }
+.cc-status-timeout { background-color: #ffa726; }
+.cc-status-none { background-color: #8892a4; }
+.cc-status-running { background-color: #4fc3f7; }
+
+.cc-excerpt {
+  color: #8892a4;
+  font-size: 0.85em;
+}
+
+.cc-header {
+  spacing: 8px;
+}
+
+.cc-offline {
+  color: #ef5350;
+  font-style: italic;
+}
