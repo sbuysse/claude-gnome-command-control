@@ -45,36 +45,22 @@ export function resultsRoutes(fastify, { store, executor }) {
 
     broadcast('followup:started', { jobId: id, resultId });
 
-    let execResult = await executor.runClaude({
-      prompt,
+    const contextPrompt = `Previous Claude response:\n\n${parentResult.fullOutput}\n\n---\n\nFollow-up request: ${prompt}`;
+    const execResult = await executor.runClaude({
+      prompt: contextPrompt,
       cwd: job.workingDirectory,
       timeout,
       jobId: id,
-      resumeSessionId: parentResult.sessionId,
       onOutput: (chunk) => {
         broadcast('followup:output', { jobId: id, resultId, chunk });
       },
     });
 
-    // Fallback: if --resume failed (session expired), retry without resume
-    if (execResult.status === 'error' && parentResult.sessionId) {
-      const contextPrompt = `Previous Claude response:\n\n${parentResult.fullOutput}\n\n---\n\nFollow-up request: ${prompt}`;
-      execResult = await executor.runClaude({
-        prompt: contextPrompt,
-        cwd: job.workingDirectory,
-        timeout,
-        jobId: id,
-        onOutput: (chunk) => {
-          broadcast('followup:output', { jobId: id, resultId, chunk });
-        },
-      });
-    }
-
     const followUp = await store.saveFollowUp(id, resultId, {
       status: execResult.status,
       excerpt: execResult.excerpt,
       fullOutput: execResult.fullOutput,
-      sessionId: parentResult.sessionId,
+      sessionId: null,
       suggestedActions: execResult.suggestedActions,
     });
 

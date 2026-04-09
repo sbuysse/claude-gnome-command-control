@@ -311,11 +311,11 @@ function openJobDialog(existing = null) {
   document.getElementById('job-enabled').checked = existing?.enabled ?? true;
 
   // Cron presets
-  document.getElementById('cron-presets').addEventListener('change', (e) => {
+  document.getElementById('cron-presets').onchange = (e) => {
     if (e.target.value) document.getElementById('job-cron').value = e.target.value;
-  });
+  };
 
-  document.getElementById('job-cancel').addEventListener('click', () => dialog.close());
+  document.getElementById('job-cancel').onclick = () => dialog.close();
 
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -370,23 +370,29 @@ function openLiveDialog(jobId, resultId = null, type = 'job') {
     }
   }));
 
-  // Also listen on job:output for job runs
-  if (type === 'job') {
-    unsubs.push(onWS('job:output', (data) => {
-      if (data.jobId === jobId) {
-        output.textContent += data.chunk;
-        output.scrollTop = output.scrollHeight;
-      }
-    }));
-  }
-
   const completeEvent = type === 'followup' ? 'followup:completed' : 'job:completed';
   unsubs.push(onWS(completeEvent, (data) => {
     const match = type === 'followup' ? data.resultId === resultId : data.jobId === jobId;
     if (match) {
+      const completedResultId = data.followUp?.id ?? resultId;
       title.textContent = `Complete — ${data.status ?? data.followUp?.status ?? 'done'}`;
       closeBtn.hidden = false;
       followup.hidden = false;
+
+      const sendBtn = document.getElementById('live-followup-send');
+      const input = document.getElementById('live-followup-input');
+      sendBtn.onclick = async () => {
+        const prompt = input.value.trim();
+        if (!prompt) return;
+        input.value = '';
+        unsubs.forEach((fn) => fn());
+        dialog.close();
+        await API.runFollowUp(jobId, completedResultId, prompt);
+        openLiveDialog(jobId, completedResultId, 'followup');
+      };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter') sendBtn.onclick();
+      };
     }
   }));
 

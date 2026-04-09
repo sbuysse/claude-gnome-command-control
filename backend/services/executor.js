@@ -124,11 +124,8 @@ export class Executor extends EventEmitter {
     }
   }
 
-  runClaude({ prompt, cwd, timeout, jobId, onOutput, resumeSessionId }) {
+  runClaude({ prompt, cwd, timeout, jobId, onOutput }) {
     const args = ['--print', '-p', Executor.wrapPrompt(prompt), '--output-format', 'text'];
-    if (resumeSessionId) {
-      args.push('--resume', resumeSessionId);
-    }
     return this.run({
       command: 'claude',
       args,

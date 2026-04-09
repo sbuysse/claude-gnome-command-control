@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test services/store.test.js"
+    "test": "node --test services/*.test.js test/*.test.js"
   },
   "dependencies": {
     "fastify": "^5.3.3",

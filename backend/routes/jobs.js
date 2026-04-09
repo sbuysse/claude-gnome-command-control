@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import { Scheduler } from '../services/scheduler.js';
 
 export function jobsRoutes(fastify, { store, scheduler, executor, runJob }) {
@@ -14,6 +15,15 @@ export function jobsRoutes(fastify, { store, scheduler, executor, runJob }) {
 
     if (!Scheduler.isValidCron(cron)) {
       return reply.status(400).send({ error: 'Invalid cron expression' });
+    }
+
+    try {
+      const stat = await fs.stat(workingDirectory);
+      if (!stat.isDirectory()) {
+        return reply.status(400).send({ error: 'workingDirectory is not a directory' });
+      }
+    } catch {
+      return reply.status(400).send({ error: 'workingDirectory does not exist' });
     }
 
     const job = await store.createJob({ name, prompt, workingDirectory, cron, enabled, suggestedActions, timeout });
