@@ -89,17 +89,283 @@ function renderMarkdown(text) {
     .replace(/\n/g, '<br>');
 }
 
+// --- Status Label ---
+function statusLabel(status) {
+  const labels = { success: 'Success', error: 'Error', timeout: 'Timeout', none: 'Idle', running: 'Running' };
+  return labels[status] ?? status;
+}
+
+// --- Helpers ---
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return s[(v - 20) % 10] || s[v] || s[0];
+}
+
+function formatTime(h, m) {
+  const hour = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  const ampm = h < 12 ? 'AM' : 'PM';
+  return `${hour}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+function parseDow(dow) {
+  const days = new Set();
+  for (const part of dow.split(',')) {
+    if (part.includes('-')) {
+      const [s, e] = part.split('-').map(Number);
+      if (isNaN(s) || isNaN(e)) return null;
+      for (let i = s; i <= e; i++) days.add(i);
+    } else {
+      const d = Number(part);
+      if (isNaN(d)) return null;
+      days.add(d);
+    }
+  }
+  return [...days];
+}
+
 // --- Cron to Human-Readable ---
 function cronToHuman(expr) {
-  const presets = {
-    '0 * * * *': 'Every hour',
-    '0 9 * * *': 'Daily at 9am',
-    '0 9 * * 1-5': 'Weekdays at 9am',
-    '0 9 * * 1': 'Monday at 9am',
-    '0 9 1 * *': 'First of month at 9am',
-  };
-  return presets[expr] ?? expr;
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return expr;
+  const [min, hour, dom, month, dow] = parts;
+
+  if (min.startsWith('*/') && hour === '*') {
+    const n = min.slice(2);
+    return n === '1' ? 'Every minute' : `Every ${n} minutes`;
+  }
+
+  if (hour === '*' && dom === '*' && dow === '*') {
+    return `Hourly at :${String(min).padStart(2, '0')}`;
+  }
+
+  const h = parseInt(hour);
+  const m = parseInt(min);
+  if (isNaN(h) || isNaN(m)) return expr;
+  const timeStr = formatTime(h, m);
+
+  if (dom === '*' && dow === '*') return `Daily at ${timeStr}`;
+
+  if (dom === '*' && dow !== '*') {
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const days = parseDow(dow);
+    if (!days) return expr;
+    const sorted = days.sort((a, b) => a - b);
+    if (sorted.length === 5 && sorted.join(',') === '1,2,3,4,5') return `Weekdays at ${timeStr}`;
+    if (sorted.length === 2 && sorted.join(',') === '0,6') return `Weekends at ${timeStr}`;
+    if (sorted.length === 7) return `Daily at ${timeStr}`;
+    return `${sorted.map((d) => dayNames[d]).join(', ')} at ${timeStr}`;
+  }
+
+  if (dow === '*' && dom !== '*') {
+    return `${dom}${ordinal(parseInt(dom))} of month at ${timeStr}`;
+  }
+
+  return expr;
 }
+
+// --- Cron Builder ---
+const CronBuilder = {
+  bound: false,
+
+  init(cronExpr = '') {
+    this.populateSelects();
+    if (!this.bound) {
+      this.bindEvents();
+      this.bound = true;
+    }
+
+    if (cronExpr) {
+      const parsed = this.parseCron(cronExpr);
+      if (parsed) {
+        this.setSimpleValues(parsed);
+        this.setMode('simple');
+      } else {
+        document.getElementById('cron-raw').value = cronExpr;
+        this.setMode('advanced');
+      }
+    } else {
+      this.setSimpleValues({ frequency: 'weekly', hour: '9', minute: '0', days: [1, 2, 3, 4, 5] });
+      this.setMode('simple');
+    }
+
+    this.generate();
+  },
+
+  populateSelects() {
+    const hourSel = document.getElementById('cron-hour');
+    hourSel.innerHTML = '';
+    for (let h = 0; h < 24; h++) {
+      const label = h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`;
+      hourSel.innerHTML += `<option value="${h}">${label}</option>`;
+    }
+    hourSel.value = '9';
+
+    const minSel = document.getElementById('cron-minute');
+    minSel.innerHTML = '';
+    for (let m = 0; m < 60; m += 5) {
+      minSel.innerHTML += `<option value="${m}">:${String(m).padStart(2, '0')}</option>`;
+    }
+
+    const domSel = document.getElementById('cron-dom');
+    domSel.innerHTML = '';
+    for (let d = 1; d <= 28; d++) {
+      domSel.innerHTML += `<option value="${d}">${d}${ordinal(d)}</option>`;
+    }
+  },
+
+  bindEvents() {
+    document.querySelectorAll('[data-cron-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setMode(btn.dataset.cronMode));
+    });
+
+    document.getElementById('cron-frequency').addEventListener('change', () => {
+      this.updateVisibleFields();
+      this.generate();
+    });
+
+    ['cron-interval', 'cron-hour', 'cron-minute', 'cron-dom'].forEach((id) => {
+      document.getElementById(id).addEventListener('change', () => this.generate());
+    });
+
+    document.querySelectorAll('.cron-day').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.classList.toggle('active');
+        this.generate();
+      });
+    });
+
+    document.getElementById('cron-raw').addEventListener('input', () => {
+      const val = document.getElementById('cron-raw').value.trim();
+      document.getElementById('job-cron').value = val;
+      this.updatePreview(val);
+    });
+  },
+
+  setMode(mode) {
+    document.querySelectorAll('[data-cron-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cronMode === mode);
+    });
+    document.getElementById('cron-simple').hidden = mode !== 'simple';
+    document.getElementById('cron-advanced').hidden = mode !== 'advanced';
+
+    if (mode === 'advanced') {
+      document.getElementById('cron-raw').value = document.getElementById('job-cron').value;
+    } else {
+      this.generate();
+    }
+  },
+
+  updateVisibleFields() {
+    const freq = document.getElementById('cron-frequency').value;
+    document.getElementById('cron-interval-wrap').hidden = freq !== 'minutes';
+    document.getElementById('cron-time-row').hidden = freq === 'minutes';
+    document.getElementById('cron-hour-wrap').hidden = freq === 'hourly';
+    document.getElementById('cron-dow-wrap').hidden = freq !== 'weekly';
+    document.getElementById('cron-dom-wrap').hidden = freq !== 'monthly';
+  },
+
+  generate() {
+    const freq = document.getElementById('cron-frequency').value;
+    let cron;
+
+    switch (freq) {
+      case 'minutes': {
+        const interval = document.getElementById('cron-interval').value;
+        cron = `*/${interval} * * * *`;
+        break;
+      }
+      case 'hourly': {
+        const minute = document.getElementById('cron-minute').value;
+        cron = `${minute} * * * *`;
+        break;
+      }
+      case 'daily': {
+        const minute = document.getElementById('cron-minute').value;
+        const hour = document.getElementById('cron-hour').value;
+        cron = `${minute} ${hour} * * *`;
+        break;
+      }
+      case 'weekly': {
+        const minute = document.getElementById('cron-minute').value;
+        const hour = document.getElementById('cron-hour').value;
+        const days = [...document.querySelectorAll('.cron-day.active')]
+          .map((b) => b.dataset.day)
+          .sort()
+          .join(',');
+        cron = `${minute} ${hour} * * ${days || '*'}`;
+        break;
+      }
+      case 'monthly': {
+        const minute = document.getElementById('cron-minute').value;
+        const hour = document.getElementById('cron-hour').value;
+        const dom = document.getElementById('cron-dom').value;
+        cron = `${minute} ${hour} ${dom} * *`;
+        break;
+      }
+    }
+
+    document.getElementById('job-cron').value = cron;
+    this.updatePreview(cron);
+  },
+
+  parseCron(expr) {
+    const parts = expr.trim().split(/\s+/);
+    if (parts.length !== 5) return null;
+    const [min, hour, dom, month, dow] = parts;
+
+    if (month !== '*') return null;
+
+    if (min.startsWith('*/') && hour === '*' && dom === '*' && dow === '*') {
+      return { frequency: 'minutes', interval: min.slice(2) };
+    }
+
+    if (/^\d+$/.test(min) && hour === '*' && dom === '*' && dow === '*') {
+      return { frequency: 'hourly', minute: min };
+    }
+
+    if (!/^\d+$/.test(min) || !/^\d+$/.test(hour)) return null;
+
+    if (dom === '*' && dow === '*') {
+      return { frequency: 'daily', hour, minute: min };
+    }
+
+    if (dom === '*' && dow !== '*') {
+      const days = parseDow(dow);
+      if (!days) return null;
+      return { frequency: 'weekly', hour, minute: min, days };
+    }
+
+    if (/^\d+$/.test(dom) && dow === '*') {
+      return { frequency: 'monthly', hour, minute: min, dom };
+    }
+
+    return null;
+  },
+
+  setSimpleValues({ frequency, interval, hour, minute, days, dom }) {
+    document.getElementById('cron-frequency').value = frequency;
+    this.updateVisibleFields();
+
+    if (interval) document.getElementById('cron-interval').value = interval;
+    if (hour) document.getElementById('cron-hour').value = hour;
+    if (minute) document.getElementById('cron-minute').value = minute;
+    if (dom) document.getElementById('cron-dom').value = dom;
+
+    document.querySelectorAll('.cron-day').forEach((btn) => btn.classList.remove('active'));
+    if (days) {
+      days.forEach((d) => {
+        const btn = document.querySelector(`.cron-day[data-day="${d}"]`);
+        if (btn) btn.classList.add('active');
+      });
+    }
+  },
+
+  updatePreview(cron) {
+    document.getElementById('cron-human').textContent = cronToHuman(cron);
+    document.getElementById('cron-expr').textContent = cron;
+  },
+};
 
 // --- Router ---
 const app = document.getElementById('app');
@@ -136,6 +402,26 @@ async function renderJobsList() {
     })
   );
 
+  if (jobs.length === 0) {
+    app.innerHTML = `
+      <div class="jobs-header">
+        <h2>Jobs</h2>
+      </div>
+      <div class="empty-state">
+        <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="18" rx="2"/>
+          <path d="M6 15l3-3-3-3"/>
+          <path d="M12 15h5"/>
+        </svg>
+        <h3>No jobs configured</h3>
+        <p>Create your first automated job to get started</p>
+        <button class="btn" id="new-job-btn">+ New Job</button>
+      </div>
+    `;
+    document.getElementById('new-job-btn').addEventListener('click', () => openJobDialog());
+    return;
+  }
+
   app.innerHTML = `
     <div class="jobs-header">
       <h2>Jobs</h2>
@@ -159,10 +445,10 @@ async function renderJobsList() {
           const statusClass = last?.status ?? 'none';
           return `
             <tr>
-              <td><span class="status-dot ${statusClass}"></span></td>
-              <td>${escapeHtml(job.name)}</td>
+              <td><span class="status-badge ${statusClass}">${statusLabel(statusClass)}</span></td>
+              <td class="name-cell">${escapeHtml(job.name)}</td>
               <td>${escapeHtml(cronToHuman(job.cron))}</td>
-              <td class="excerpt">${escapeHtml(job.workingDirectory)}</td>
+              <td class="dir-cell">${escapeHtml(job.workingDirectory)}</td>
               <td class="excerpt">${last ? escapeHtml(last.excerpt) : '—'}</td>
               <td>
                 <input type="checkbox" class="toggle" data-job-id="${job.id}"
@@ -306,14 +592,10 @@ function openJobDialog(existing = null) {
   document.getElementById('job-name').value = existing?.name ?? '';
   document.getElementById('job-prompt').value = existing?.prompt ?? '';
   document.getElementById('job-cwd').value = existing?.workingDirectory ?? '';
-  document.getElementById('job-cron').value = existing?.cron ?? '';
   document.getElementById('job-actions').value = (existing?.suggestedActions ?? []).join(', ');
   document.getElementById('job-enabled').checked = existing?.enabled ?? true;
 
-  // Cron presets
-  document.getElementById('cron-presets').onchange = (e) => {
-    if (e.target.value) document.getElementById('job-cron').value = e.target.value;
-  };
+  CronBuilder.init(existing?.cron ?? '');
 
   document.getElementById('job-cancel').onclick = () => dialog.close();
 

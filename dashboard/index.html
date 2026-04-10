@@ -4,11 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Command & Control</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=DM+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&family=Sora:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
-    <h1>Command & Control</h1>
+    <h1><span class="system-pulse"></span> Command & Control</h1>
     <nav>
       <a href="#/" class="nav-link active" data-view="jobs">Jobs</a>
     </nav>
@@ -32,17 +35,76 @@
       <label for="job-cwd">Working Directory</label>
       <input type="text" id="job-cwd" name="workingDirectory" required placeholder="/home/user/project">
 
-      <label for="job-cron">Schedule (cron)</label>
-      <div class="cron-row">
-        <input type="text" id="job-cron" name="cron" required placeholder="0 9 * * 1-5">
-        <select id="cron-presets">
-          <option value="">Custom</option>
-          <option value="0 * * * *">Every hour</option>
-          <option value="0 9 * * *">Daily at 9am</option>
-          <option value="0 9 * * 1-5">Weekdays at 9am</option>
-          <option value="0 9 * * 1">Monday at 9am</option>
-          <option value="0 9 1 * *">First of month at 9am</option>
-        </select>
+      <div class="cron-builder">
+        <div class="cron-builder-header">
+          <span class="cron-builder-label">Schedule</span>
+          <div class="cron-mode-toggle">
+            <button type="button" class="cron-mode active" data-cron-mode="simple">Simple</button>
+            <button type="button" class="cron-mode" data-cron-mode="advanced">Cron</button>
+          </div>
+        </div>
+        <input type="hidden" id="job-cron" name="cron">
+        <div id="cron-simple" class="cron-panel">
+          <div class="cron-field">
+            <label for="cron-frequency">Frequency</label>
+            <select id="cron-frequency">
+              <option value="minutes">Every N minutes</option>
+              <option value="hourly">Hourly</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <div class="cron-field" id="cron-interval-wrap" hidden>
+            <label for="cron-interval">Every</label>
+            <select id="cron-interval">
+              <option value="1">1 minute</option>
+              <option value="2">2 minutes</option>
+              <option value="5">5 minutes</option>
+              <option value="10">10 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="45">45 minutes</option>
+            </select>
+          </div>
+          <div class="cron-field-row" id="cron-time-row">
+            <div class="cron-field" id="cron-hour-wrap">
+              <label for="cron-hour">Hour</label>
+              <select id="cron-hour"></select>
+            </div>
+            <div class="cron-field">
+              <label for="cron-minute">Minute</label>
+              <select id="cron-minute"></select>
+            </div>
+          </div>
+          <div id="cron-dow-wrap" hidden>
+            <label class="cron-field-label">Days of week</label>
+            <div class="cron-day-toggles">
+              <button type="button" class="cron-day" data-day="1">Mon</button>
+              <button type="button" class="cron-day" data-day="2">Tue</button>
+              <button type="button" class="cron-day" data-day="3">Wed</button>
+              <button type="button" class="cron-day" data-day="4">Thu</button>
+              <button type="button" class="cron-day" data-day="5">Fri</button>
+              <button type="button" class="cron-day" data-day="6">Sat</button>
+              <button type="button" class="cron-day" data-day="0">Sun</button>
+            </div>
+          </div>
+          <div class="cron-field" id="cron-dom-wrap" hidden>
+            <label for="cron-dom">Day of month</label>
+            <select id="cron-dom"></select>
+          </div>
+        </div>
+        <div id="cron-advanced" class="cron-panel" hidden>
+          <div class="cron-field">
+            <label for="cron-raw">Expression</label>
+            <input type="text" id="cron-raw" placeholder="0 9 * * 1-5">
+            <span class="cron-help"><code>min hour dom month dow</code></span>
+          </div>
+        </div>
+        <div class="cron-preview">
+          <span id="cron-human"></span>
+          <code id="cron-expr"></code>
+        </div>
       </div>
 
       <label for="job-actions">Suggested Actions (comma-separated)</label>
@@ -54,8 +116,8 @@
       </label>
 
       <div class="dialog-buttons">
-        <button type="button" id="job-cancel">Cancel</button>
-        <button type="submit" id="job-submit">Create</button>
+        <button type="button" id="job-cancel" class="btn btn-muted">Cancel</button>
+        <button type="submit" id="job-submit" class="btn">Create</button>
       </div>
     </form>
   </dialog>
@@ -67,9 +129,9 @@
     <div id="live-actions" class="actions-bar" hidden></div>
     <div id="live-followup" class="followup-bar" hidden>
       <input type="text" id="live-followup-input" placeholder="Ask a follow-up...">
-      <button id="live-followup-send">Send</button>
+      <button id="live-followup-send" class="btn btn-sm">Send</button>
     </div>
-    <button id="live-close" hidden>Close</button>
+    <button id="live-close" class="btn btn-muted" hidden>Close</button>
   </dialog>
 
   <script src="/app.js" type="module"></script>

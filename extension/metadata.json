@@ -1,8 +1,0 @@
-{
-  "uuid": "command-control@akretio.com",
-  "name": "Command & Control",
-  "description": "Schedule recurring Claude CLI prompts, view results, and trigger follow-up commands",
-  "shell-version": ["49"],
-  "version": 1,
-  "url": ""
-}
