@@ -123,6 +123,9 @@ export class Store {
         fullOutput: data.fullOutput,
         sessionId: data.sessionId ?? null,
         suggestedActions: data.suggestedActions ?? [],
+        costUsd: data.costUsd ?? null,
+        inputTokens: data.inputTokens ?? null,
+        outputTokens: data.outputTokens ?? null,
         followUps: [],
       };
       const timestamp = now.toISOString().replace(/:/g, '-').replace(/\.\d+Z$/, '');
@@ -184,6 +187,9 @@ export class Store {
         fullOutput: data.fullOutput,
         sessionId: data.sessionId ?? null,
         suggestedActions: data.suggestedActions ?? [],
+        costUsd: data.costUsd ?? null,
+        inputTokens: data.inputTokens ?? null,
+        outputTokens: data.outputTokens ?? null,
         followUps: [],
       };
       parent.followUps.push(followUp);
@@ -200,6 +206,39 @@ export class Store {
         }
       }
       return followUp;
+    });
+  }
+
+  async deleteResult(jobId, resultId) {
+    return this.#withLock(async () => {
+      const dir = path.join(this.#resultsDir, jobId);
+      const files = await fs.readdir(dir);
+      for (const f of files) {
+        if (f === 'latest.json' || !f.endsWith('.json')) continue;
+        const filePath = path.join(dir, f);
+        const data = await this.#readJSON(filePath);
+        if (data.id === resultId) {
+          await fs.unlink(filePath);
+          // Update latest symlink if it pointed to this file
+          const latestPath = path.join(dir, 'latest.json');
+          try {
+            const target = await fs.readlink(latestPath);
+            if (path.basename(target) === f) {
+              await fs.unlink(latestPath);
+              // Point to the newest remaining result
+              const remaining = files
+                .filter((r) => r !== f && r !== 'latest.json' && r.endsWith('.json'))
+                .sort()
+                .reverse();
+              if (remaining.length > 0) {
+                await fs.symlink(path.join(dir, remaining[0]), latestPath);
+              }
+            }
+          } catch {}
+          return;
+        }
+      }
+      throw new Error(`Result not found: ${resultId}`);
     });
   }
 

@@ -12,9 +12,16 @@
 <body>
   <header>
     <h1><span class="system-pulse"></span> Command & Control</h1>
-    <nav>
-      <a href="#/" class="nav-link active" data-view="jobs">Jobs</a>
-    </nav>
+    <div class="header-search">
+      <input type="text" id="search-input" placeholder="Search results..." aria-label="Search results">
+    </div>
+    <div class="header-right">
+      <nav>
+        <a href="#/" class="nav-link active" data-view="jobs">Jobs</a>
+        <a href="#/processes" class="nav-link" data-view="processes">Processes</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" title="Toggle theme">Auto</button>
+    </div>
   </header>
 
   <main id="app">

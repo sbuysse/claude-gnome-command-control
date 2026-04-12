@@ -47,8 +47,9 @@ ln -s "$SCRIPT_DIR/extension" "$EXT_DIR"
 echo "Installing systemd service..."
 mkdir -p "$SERVICE_DIR"
 
-# Patch WorkingDirectory to match actual install location
-sed "s|WorkingDirectory=.*|WorkingDirectory=$SCRIPT_DIR|" \
+# Patch WorkingDirectory and PATH to match actual install location
+sed -e "s|WorkingDirectory=.*|WorkingDirectory=$SCRIPT_DIR|" \
+    -e "s|Environment=PATH=.*|Environment=PATH=$PATH|" \
   "$SCRIPT_DIR/command-control.service" > "$SERVICE_DIR/$SERVICE_NAME"
 
 systemctl --user daemon-reload

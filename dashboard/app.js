@@ -1,63 +1,83 @@
 // --- API Client ---
+async function apiFetch(url, opts) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(`API ${res.status}: ${res.statusText}`);
+  if (res.status === 204) return;
+  return res.json();
+}
+
 const API = {
   async getJobs() {
-    const res = await fetch('/api/jobs');
-    return res.json();
+    return apiFetch('/api/jobs');
   },
   async createJob(data) {
-    const res = await fetch('/api/jobs', {
+    return apiFetch('/api/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    return res.json();
   },
   async updateJob(id, data) {
-    const res = await fetch(`/api/jobs/${id}`, {
+    return apiFetch(`/api/jobs/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    return res.json();
   },
   async deleteJob(id) {
-    await fetch(`/api/jobs/${id}`, { method: 'DELETE' });
+    await apiFetch(`/api/jobs/${id}`, { method: 'DELETE' });
   },
   async runJob(id) {
-    const res = await fetch(`/api/jobs/${id}/run`, { method: 'POST' });
-    return res.json();
+    return apiFetch(`/api/jobs/${id}/run`, { method: 'POST' });
   },
   async getResults(jobId, limit = 50) {
-    const res = await fetch(`/api/jobs/${jobId}/results?limit=${limit}`);
-    return res.json();
+    return apiFetch(`/api/jobs/${jobId}/results?limit=${limit}`);
   },
   async getResult(jobId, resultId) {
-    const res = await fetch(`/api/jobs/${jobId}/results/${resultId}`);
-    return res.json();
+    return apiFetch(`/api/jobs/${jobId}/results/${resultId}`);
+  },
+  async deleteResult(jobId, resultId) {
+    await apiFetch(`/api/jobs/${jobId}/results/${resultId}`, { method: 'DELETE' });
+  },
+  async getProcesses() {
+    return apiFetch('/api/processes');
+  },
+  async killProcess(jobId) {
+    return apiFetch(`/api/processes/${jobId}/kill`, { method: 'POST' });
+  },
+  async getStatus() {
+    return apiFetch('/api/status');
   },
   async runFollowUp(jobId, resultId, prompt) {
-    const res = await fetch(`/api/jobs/${jobId}/results/${resultId}/followup`, {
+    return apiFetch(`/api/jobs/${jobId}/results/${resultId}/followup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt }),
     });
-    return res.json();
+  },
+  async search(query) {
+    return apiFetch(`/api/search?q=${encodeURIComponent(query)}`);
   },
 };
 
 // --- WebSocket ---
 let ws;
+let wsRetryDelay = 1000;
 const wsListeners = new Map();
 
 function connectWS() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${protocol}//${location.host}/ws`);
+  ws.onopen = () => { wsRetryDelay = 1000; };
   ws.onmessage = (evt) => {
     const { event, data } = JSON.parse(evt.data);
     const listeners = wsListeners.get(event) ?? [];
     listeners.forEach((fn) => fn(data));
   };
-  ws.onclose = () => setTimeout(connectWS, 3000);
+  ws.onclose = () => {
+    setTimeout(connectWS, wsRetryDelay);
+    wsRetryDelay = Math.min(wsRetryDelay * 2, 30000);
+  };
 }
 
 function onWS(event, fn) {
@@ -71,6 +91,108 @@ function onWS(event, fn) {
 }
 
 connectWS();
+
+// --- Theme Toggle ---
+const THEME_KEY = 'cc-theme';
+const themeCycle = [null, 'dark', 'light']; // null = system/auto
+const themeLabels = { null: 'Auto', dark: 'Dark', light: 'Light' };
+
+function applyTheme(theme) {
+  if (theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+  const btn = document.getElementById('theme-toggle');
+  if (btn) btn.textContent = themeLabels[theme] ?? 'Auto';
+}
+
+function initTheme() {
+  const saved = localStorage.getItem(THEME_KEY);
+  const theme = saved === 'dark' || saved === 'light' ? saved : null;
+  applyTheme(theme);
+
+  document.getElementById('theme-toggle')?.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') || null;
+    const idx = themeCycle.indexOf(current);
+    const next = themeCycle[(idx + 1) % themeCycle.length];
+    applyTheme(next);
+    if (next) {
+      localStorage.setItem(THEME_KEY, next);
+    } else {
+      localStorage.removeItem(THEME_KEY);
+    }
+  });
+}
+
+// --- Search ---
+function initSearch() {
+  const input = document.getElementById('search-input');
+  if (!input) return;
+
+  input.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    const query = input.value.trim();
+    if (!query) return;
+    await renderSearchResults(query);
+  });
+}
+
+async function renderSearchResults(query) {
+  const app = document.getElementById('app');
+
+  // Update nav active state (deactivate all)
+  document.querySelectorAll('.nav-link').forEach((link) => link.classList.remove('active'));
+
+  app.innerHTML = `
+    <a href="#/" class="back-link">&larr; Back to Jobs</a>
+    <div class="search-results">
+      <h2>Search: "${escapeHtml(query)}"</h2>
+      <p style="color:var(--text-muted)">Searching...</p>
+    </div>
+  `;
+
+  try {
+    const results = await API.search(query);
+
+    if (results.length === 0) {
+      app.querySelector('.search-results').innerHTML = `
+        <h2>Search: "${escapeHtml(query)}"</h2>
+        <p style="color:var(--text-muted)">No results found.</p>
+      `;
+      return;
+    }
+
+    app.querySelector('.search-results').innerHTML = `
+      <h2>Search: "${escapeHtml(query)}" (${results.length} results)</h2>
+      ${results.map((r) => `
+        <div class="search-result-card" data-navigate-job="${r.jobId}">
+          <div class="search-result-header">
+            <span class="job-name">${escapeHtml(r.jobName)}</span>
+            <span class="result-date">${r.finishedAt ? new Date(r.finishedAt).toLocaleString() : ''}</span>
+          </div>
+          <div class="search-result-snippet">${
+            r.matchSnippet
+              ? r.matchSnippet.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                  .replace(/\*\*(.+?)\*\*/g, '<mark>$1</mark>')
+              : escapeHtml(r.excerpt ?? '')
+          }</div>
+        </div>
+      `).join('')}
+    `;
+
+    app.querySelectorAll('[data-navigate-job]').forEach((el) => {
+      el.addEventListener('click', () => {
+        navigate(`#/job/${el.dataset.navigateJob}/results`);
+      });
+    });
+  } catch (err) {
+    app.querySelector('.search-results').innerHTML = `
+      <h2>Search: "${escapeHtml(query)}"</h2>
+      <p style="color:var(--error)">Search failed: ${escapeHtml(err.message)}</p>
+    `;
+  }
+}
 
 // --- Simple Markdown Rendering ---
 function renderMarkdown(text) {
@@ -123,6 +245,170 @@ function parseDow(dow) {
   }
   return [...days];
 }
+
+// --- Relative Time ---
+function formatRelativeTime(isoDate) {
+  if (!isoDate) return '';
+  const diff = new Date(isoDate).getTime() - Date.now();
+  if (diff < 0) return 'now';
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return '<1m';
+  if (mins < 60) return `in ${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) return remMins > 0 ? `in ${hours}h ${remMins}m` : `in ${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `in ${days}d ${remHours}h` : `in ${days}d`;
+}
+
+// --- Duration Formatter ---
+function formatDuration(startedAt) {
+  const elapsed = Math.round((Date.now() - new Date(startedAt).getTime()) / 1000);
+  if (elapsed < 60) return `${elapsed}s`;
+  const mins = Math.floor(elapsed / 60);
+  const secs = elapsed % 60;
+  if (mins < 60) return `${mins}m ${secs}s`;
+  const hours = Math.floor(mins / 60);
+  return `${hours}h ${mins % 60}m`;
+}
+
+// --- Token Count Formatter ---
+function formatTokens(count) {
+  if (count == null) return '';
+  if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
+  return String(count);
+}
+
+// --- Cost Formatter ---
+function formatCost(result) {
+  if (result.costUsd == null) return '';
+  const cost = `$${result.costUsd.toFixed(4)}`;
+  const tokens = [];
+  if (result.inputTokens != null) tokens.push(`${formatTokens(result.inputTokens)} in`);
+  if (result.outputTokens != null) tokens.push(`${formatTokens(result.outputTokens)} out`);
+  return tokens.length > 0 ? `${cost} · ${tokens.join(' / ')}` : cost;
+}
+
+// --- Export Result ---
+function exportResult(jobName, result) {
+  const date = result.finishedAt
+    ? new Date(result.finishedAt).toISOString().slice(0, 10)
+    : 'unknown';
+  const safeName = (jobName ?? 'result').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const filename = `${safeName}_${date}.md`;
+  const blob = new Blob([result.fullOutput ?? ''], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// --- Duration Chart ---
+function renderDurationChart(results) {
+  // Take last 20, reverse to oldest-first
+  const items = results.slice(0, 20).reverse();
+  if (items.length < 2) return '';
+
+  const durations = items.map((r) => {
+    if (!r.startedAt || !r.finishedAt) return null;
+    return (new Date(r.finishedAt).getTime() - new Date(r.startedAt).getTime()) / 1000;
+  });
+
+  const validItems = items.filter((_, i) => durations[i] != null);
+  const validDurations = durations.filter((d) => d != null);
+
+  if (validDurations.length < 2) return '';
+
+  const maxDur = Math.max(...validDurations);
+  const minDur = Math.min(...validDurations);
+  const range = maxDur - minDur || 1;
+
+  const svgWidth = 600;
+  const svgHeight = 80;
+  const padX = 20;
+  const padY = 10;
+  const plotW = svgWidth - padX * 2;
+  const plotH = svgHeight - padY * 2;
+
+  const points = validDurations.map((d, i) => {
+    const x = padX + (i / (validDurations.length - 1)) * plotW;
+    const y = padY + plotH - ((d - minDur) / range) * plotH;
+    return { x, y, dur: d, status: validItems[i].status };
+  });
+
+  const polyline = points.map((p) => `${p.x},${p.y}`).join(' ');
+
+  const statusColor = (status) => {
+    if (status === 'success') return 'var(--success)';
+    if (status === 'error') return 'var(--error)';
+    if (status === 'timeout') return 'var(--warning)';
+    return 'var(--text-muted)';
+  };
+
+  const dots = points.map((p) => `
+    <circle cx="${p.x}" cy="${p.y}" r="3.5" fill="${statusColor(p.status)}" stroke="var(--bg-surface)" stroke-width="1.5">
+      <title>${p.dur.toFixed(1)}s (${p.status})</title>
+    </circle>
+  `).join('');
+
+  return `
+    <div class="duration-chart">
+      <div class="duration-chart-title">Duration trend (last ${validDurations.length} runs)</div>
+      <svg viewBox="0 0 ${svgWidth} ${svgHeight}" preserveAspectRatio="none">
+        <polyline points="${polyline}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity="0.5"/>
+        ${dots}
+      </svg>
+    </div>
+  `;
+}
+
+// --- Sparkline ---
+function renderSparkline(results) {
+  if (!results || results.length === 0) return '<span class="sparkline"></span>';
+  const dots = results
+    .slice(0, 10)
+    .reverse()
+    .map((r) => `<span class="spark-dot ${r.status}" title="${r.status} — ${new Date(r.finishedAt).toLocaleString()}"></span>`)
+    .join('');
+  return `<span class="sparkline">${dots}</span>`;
+}
+
+// --- Global Process Badge ---
+let processCount = 0;
+
+async function updateProcessBadge() {
+  try {
+    const processes = await API.getProcesses();
+    processCount = processes.length;
+  } catch {
+    processCount = 0;
+  }
+  renderProcessBadge();
+}
+
+function renderProcessBadge() {
+  const link = document.querySelector('[data-view="processes"]');
+  if (!link) return;
+  const badge = link.querySelector('.nav-badge');
+  if (processCount > 0) {
+    if (badge) {
+      badge.textContent = processCount;
+    } else {
+      link.insertAdjacentHTML('beforeend', `<span class="nav-badge">${processCount}</span>`);
+    }
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+// Update badge on WS events
+onWS('job:started', () => { processCount++; renderProcessBadge(); });
+onWS('job:completed', () => { processCount = Math.max(0, processCount - 1); renderProcessBadge(); });
 
 // --- Cron to Human-Readable ---
 function cronToHuman(expr) {
@@ -378,8 +664,22 @@ async function route() {
   const hash = location.hash || '#/';
   const parts = hash.replace('#/', '').split('/');
 
+  // Update nav active state
+  document.querySelectorAll('.nav-link').forEach((link) => {
+    const view = link.dataset.view;
+    link.classList.toggle('active', view === (parts[0] || 'jobs'));
+  });
+
+  // Clean up processes view if navigating away
+  if (parts[0] !== 'processes' && processesCleanup) {
+    processesCleanup();
+    processesCleanup = null;
+  }
+
   if (parts[0] === '' || parts[0] === 'jobs') {
     await renderJobsList();
+  } else if (parts[0] === 'processes') {
+    await renderProcesses();
   } else if (parts[0] === 'job' && parts[1] && parts[2] === 'results') {
     await renderJobResults(parts[1]);
   } else {
@@ -391,14 +691,22 @@ window.addEventListener('hashchange', route);
 
 // --- Jobs List View ---
 async function renderJobsList() {
-  const jobs = await API.getJobs();
+  const [jobs, statusData] = await Promise.all([API.getJobs(), API.getStatus()]);
   const statusMap = {};
+  const historyMap = {};
+  const nextRunMap = {};
 
-  // Fetch last result for each job
+  // Build next-run map from status API
+  for (const js of statusData.jobs) {
+    nextRunMap[js.id] = js.nextRun;
+  }
+
+  // Fetch last result + history for each job
   await Promise.all(
     jobs.map(async (job) => {
-      const results = await API.getResults(job.id, 1);
+      const results = await API.getResults(job.id, 10);
       statusMap[job.id] = results[0] ?? null;
+      historyMap[job.id] = results;
     })
   );
 
@@ -427,14 +735,17 @@ async function renderJobsList() {
       <h2>Jobs</h2>
       <button class="btn" id="new-job-btn">+ New Job</button>
     </div>
+    <div class="table-wrap">
     <table>
       <thead>
         <tr>
           <th>Status</th>
           <th>Name</th>
           <th>Schedule</th>
-          <th>Directory</th>
+          <th>Next Run</th>
+          <th>History</th>
           <th>Last Result</th>
+          <th>Cost</th>
           <th>Enabled</th>
           <th>Actions</th>
         </tr>
@@ -443,16 +754,19 @@ async function renderJobsList() {
         ${jobs.map((job) => {
           const last = statusMap[job.id];
           const statusClass = last?.status ?? 'none';
+          const nextRun = nextRunMap[job.id];
           return `
-            <tr>
+            <tr data-job-row="${job.id}" style="cursor:pointer">
               <td><span class="status-badge ${statusClass}">${statusLabel(statusClass)}</span></td>
               <td class="name-cell">${escapeHtml(job.name)}</td>
               <td>${escapeHtml(cronToHuman(job.cron))}</td>
-              <td class="dir-cell">${escapeHtml(job.workingDirectory)}</td>
+              <td><span class="next-run ${job.enabled ? '' : 'disabled'}">${job.enabled ? formatRelativeTime(nextRun) : 'disabled'}</span></td>
+              <td>${renderSparkline(historyMap[job.id])}</td>
               <td class="excerpt">${last ? escapeHtml(last.excerpt) : '—'}</td>
+              <td class="cost-cell">${last?.costUsd != null ? `$${last.costUsd.toFixed(4)}` : '—'}</td>
               <td>
                 <input type="checkbox" class="toggle" data-job-id="${job.id}"
-                  ${job.enabled ? 'checked' : ''}>
+                  aria-label="Toggle ${escapeAttr(job.name)}" ${job.enabled ? 'checked' : ''}>
               </td>
               <td>
                 <button class="btn btn-sm" data-run="${job.id}">Run</button>
@@ -464,10 +778,55 @@ async function renderJobsList() {
         }).join('')}
       </tbody>
     </table>
+    </div>
   `;
+
+  // Live-update job status via WebSocket
+  const unsubs = [];
+
+  unsubs.push(onWS('job:started', (data) => {
+    const row = app.querySelector(`[data-run="${data.jobId}"]`)?.closest('tr');
+    if (!row) return;
+    const badge = row.querySelector('.status-badge');
+    if (badge) {
+      badge.className = 'status-badge running';
+      badge.textContent = 'Running';
+    }
+    const excerpt = row.querySelector('.excerpt');
+    if (excerpt) excerpt.textContent = '...';
+  }));
+
+  unsubs.push(onWS('job:completed', (data) => {
+    const row = app.querySelector(`[data-run="${data.jobId}"]`)?.closest('tr');
+    if (!row) return;
+    const badge = row.querySelector('.status-badge');
+    if (badge) {
+      badge.className = `status-badge ${data.status}`;
+      badge.textContent = statusLabel(data.status);
+    }
+    const excerpt = row.querySelector('.excerpt');
+    if (excerpt) excerpt.textContent = data.excerpt ?? '';
+  }));
+
+  // Clean up listeners when view changes
+  const observer = new MutationObserver(() => {
+    if (!app.querySelector('[data-run]')) {
+      unsubs.forEach((fn) => fn());
+      observer.disconnect();
+    }
+  });
+  observer.observe(app, { childList: true });
 
   // Event listeners
   document.getElementById('new-job-btn').addEventListener('click', () => openJobDialog());
+
+  app.querySelectorAll('[data-job-row]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      // Don't navigate if clicking interactive elements
+      if (e.target.closest('button, input, .toggle, a')) return;
+      navigate(`#/job/${el.dataset.jobRow}/results`);
+    });
+  });
 
   app.querySelectorAll('.toggle').forEach((el) => {
     el.addEventListener('change', async (e) => {
@@ -506,6 +865,130 @@ async function renderJobsList() {
   });
 }
 
+// --- Processes View ---
+let processesCleanup = null;
+
+async function renderProcesses() {
+  // Clean up previous timers/listeners
+  if (processesCleanup) { processesCleanup(); processesCleanup = null; }
+
+  const processes = await API.getProcesses();
+
+  if (processes.length === 0) {
+    app.innerHTML = `
+      <div class="jobs-header">
+        <h2>Processes</h2>
+      </div>
+      <div class="empty-state">
+        <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M8 12h8"/>
+        </svg>
+        <h3>No running processes</h3>
+        <p>Processes will appear here when jobs are executing</p>
+      </div>
+    `;
+
+    // Still listen for new jobs starting
+    const unsub = onWS('job:started', () => renderProcesses());
+    processesCleanup = () => unsub();
+    return;
+  }
+
+  // Track output buffers for expandable output
+  const outputBuffers = {};
+  processes.forEach((p) => { outputBuffers[p.jobId] = ''; });
+
+  app.innerHTML = `
+    <div class="jobs-header">
+      <h2>Processes</h2>
+    </div>
+    <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Job</th>
+          <th>PID</th>
+          <th>Started</th>
+          <th>Duration</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${processes.map((p) => `
+            <tr data-process-job="${p.jobId}">
+              <td><span class="status-badge running">${statusLabel('running')}</span></td>
+              <td class="name-cell">${escapeHtml(p.jobName)}</td>
+              <td><code>${p.pid}</code></td>
+              <td>${new Date(p.startedAt).toLocaleTimeString()}</td>
+              <td class="duration-cell" data-started="${p.startedAt}">${formatDuration(p.startedAt)}</td>
+              <td>
+                <button class="process-expand" data-expand="${p.jobId}">Output</button>
+                <button class="btn btn-sm btn-danger" data-kill="${p.jobId}">Kill</button>
+              </td>
+            </tr>
+            <tr data-output-row="${p.jobId}" hidden>
+              <td colspan="6" style="padding:0.5rem 1rem">
+                <div class="process-output" data-output="${p.jobId}"></div>
+              </td>
+            </tr>`).join('')}
+      </tbody>
+    </table>
+    </div>
+  `;
+
+  // Duration ticker — update every second
+  const ticker = setInterval(() => {
+    app.querySelectorAll('.duration-cell').forEach((el) => {
+      el.textContent = formatDuration(el.dataset.started);
+    });
+  }, 1000);
+
+  // Kill buttons
+  app.querySelectorAll('[data-kill]').forEach((el) => {
+    el.addEventListener('click', async (e) => {
+      if (confirm('Kill this process?')) {
+        await API.killProcess(e.target.dataset.kill);
+        await renderProcesses();
+      }
+    });
+  });
+
+  // Expand/collapse output
+  app.querySelectorAll('[data-expand]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const jobId = el.dataset.expand;
+      const row = app.querySelector(`[data-output-row="${jobId}"]`);
+      const isHidden = row.hidden;
+      row.hidden = !isHidden;
+      el.textContent = isHidden ? 'Hide' : 'Output';
+    });
+  });
+
+  // Stream output via WS
+  const unsubs = [];
+  unsubs.push(onWS('job:output', (data) => {
+    if (outputBuffers[data.jobId] !== undefined) {
+      outputBuffers[data.jobId] += data.chunk;
+      const el = app.querySelector(`[data-output="${data.jobId}"]`);
+      if (el) {
+        el.textContent = outputBuffers[data.jobId];
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+  }));
+
+  // Auto-refresh on start/complete
+  unsubs.push(onWS('job:completed', () => renderProcesses()));
+  unsubs.push(onWS('job:started', () => renderProcesses()));
+
+  processesCleanup = () => {
+    clearInterval(ticker);
+    unsubs.forEach((fn) => fn());
+  };
+}
+
 // --- Job Results View ---
 async function renderJobResults(jobId) {
   const results = await API.getResults(jobId);
@@ -518,6 +1001,7 @@ async function renderJobResults(jobId) {
   app.innerHTML = `
     <a href="#/" class="back-link">&larr; Back to Jobs</a>
     <h2>Results: ${job ? escapeHtml(job.name) : jobId}</h2>
+    ${renderDurationChart(results)}
     <div id="results-list">
       ${results.length === 0 ? '<p style="color:var(--text-muted)">No results yet.</p>' : ''}
       ${results.map((r) => renderResultCard(jobId, r, job)).join('')}
@@ -540,6 +1024,9 @@ function renderResultCard(jobId, result, job, nested = false) {
         <span class="status-dot ${result.status}"></span>
         <span>${result.status}</span>
         <span>${new Date(result.finishedAt).toLocaleString()}</span>
+        ${result.costUsd != null ? `<span class="cost-info">${formatCost(result)}</span>` : ''}
+        ${!nested ? `<button class="btn btn-sm btn-muted" data-export-result="${result.id}">Export</button>` : ''}
+        ${!nested ? `<button class="btn btn-sm btn-danger result-delete" data-delete-result="${result.id}">Del</button>` : ''}
       </div>
       <div class="output">${renderMarkdown(result.fullOutput)}</div>
       <div class="actions-bar">
@@ -557,12 +1044,37 @@ function renderResultCard(jobId, result, job, nested = false) {
 }
 
 function bindResultActions(jobId, job) {
+  // We need access to results for export — store them on the result cards
+  const resultCards = app.querySelectorAll('.result-card[data-result-id]');
+
+  app.querySelectorAll('[data-delete-result]').forEach((el) => {
+    el.addEventListener('click', async (e) => {
+      if (confirm('Delete this result?')) {
+        await API.deleteResult(jobId, e.target.dataset.deleteResult);
+        await renderJobResults(jobId);
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-export-result]').forEach((el) => {
+    el.addEventListener('click', async (e) => {
+      const resultId = e.target.dataset.exportResult;
+      try {
+        const result = await API.getResult(jobId, resultId);
+        exportResult(job?.name ?? jobId, result);
+      } catch (err) {
+        console.error('Export failed:', err);
+      }
+    });
+  });
+
   app.querySelectorAll('[data-action]').forEach((el) => {
     el.addEventListener('click', async (e) => {
       const action = e.target.dataset.action;
       const resultId = e.target.dataset.result;
-      await API.runFollowUp(jobId, resultId, action);
+      // Open dialog BEFORE calling API to avoid missing WS events
       openLiveDialog(jobId, resultId, 'followup');
+      await API.runFollowUp(jobId, resultId, action);
     });
   });
 
@@ -573,8 +1085,9 @@ function bindResultActions(jobId, job) {
       const prompt = input.value.trim();
       if (!prompt) return;
       input.value = '';
-      await API.runFollowUp(jobId, resultId, prompt);
+      // Open dialog BEFORE calling API to avoid missing WS events
       openLiveDialog(jobId, resultId, 'followup');
+      await API.runFollowUp(jobId, resultId, prompt);
     });
   });
 }
@@ -661,6 +1174,19 @@ function openLiveDialog(jobId, resultId = null, type = 'job') {
       closeBtn.hidden = false;
       followup.hidden = false;
 
+      // Show cost info if available
+      if (data.followUp?.costUsd != null || data.costUsd != null) {
+        const costResult = data.followUp ?? data;
+        const costText = formatCost(costResult);
+        if (costText) {
+          const costEl = document.createElement('div');
+          costEl.className = 'cost-info';
+          costEl.style.marginTop = '0.5rem';
+          costEl.textContent = costText;
+          output.parentNode.insertBefore(costEl, output.nextSibling);
+        }
+      }
+
       const sendBtn = document.getElementById('live-followup-send');
       const input = document.getElementById('live-followup-input');
       sendBtn.onclick = async () => {
@@ -669,8 +1195,9 @@ function openLiveDialog(jobId, resultId = null, type = 'job') {
         input.value = '';
         unsubs.forEach((fn) => fn());
         dialog.close();
-        await API.runFollowUp(jobId, completedResultId, prompt);
+        // Open dialog BEFORE calling API to avoid missing WS events
         openLiveDialog(jobId, completedResultId, 'followup');
+        await API.runFollowUp(jobId, completedResultId, prompt);
       };
       input.onkeydown = (e) => {
         if (e.key === 'Enter') sendBtn.onclick();
@@ -678,10 +1205,22 @@ function openLiveDialog(jobId, resultId = null, type = 'job') {
     }
   }));
 
-  closeBtn.onclick = () => {
+  const cleanup = () => {
     unsubs.forEach((fn) => fn());
+    dialog.removeEventListener('close', onDialogClose);
+  };
+
+  const onDialogClose = () => {
+    cleanup();
+    route();
+  };
+
+  dialog.addEventListener('close', onDialogClose);
+
+  closeBtn.onclick = () => {
+    cleanup();
     dialog.close();
-    route(); // refresh current view
+    route();
   };
 
   dialog.showModal();
@@ -699,4 +1238,7 @@ function escapeAttr(str) {
 }
 
 // --- Initial Route ---
+initTheme();
+initSearch();
 route();
+updateProcessBadge();

@@ -5,6 +5,7 @@ export class Executor extends EventEmitter {
   #maxConcurrent;
   #running = 0;
   #queue = [];
+  #processes = new Map(); // jobId -> { proc, startedAt, command }
 
   constructor({ maxConcurrent = 2 } = {}) {
     super();
@@ -15,8 +16,8 @@ export class Executor extends EventEmitter {
     return `${prompt}\n\nEnd your response with a section '## Suggested Actions' containing a bullet list of actionable next steps, if any. If there are no actions to suggest, omit the section entirely.`;
   }
 
-  static parseOutput(output) {
-    const lines = output.split('\n');
+  static parseOutput(textContent) {
+    const lines = textContent.split('\n');
     const firstLine = lines.find((l) => l.trim().length > 0) ?? '';
     const excerpt = firstLine.length > 200 ? firstLine.slice(0, 200) : firstLine;
 
@@ -34,6 +35,30 @@ export class Executor extends EventEmitter {
     return { excerpt, suggestedActions };
   }
 
+  /**
+   * Parse JSON output from `claude --output-format json`.
+   * Returns { text, costUsd, inputTokens, outputTokens, durationApiMs, sessionId }
+   * or null if the output is not valid JSON.
+   */
+  static parseJsonOutput(rawOutput) {
+    try {
+      const parsed = JSON.parse(rawOutput);
+      if (typeof parsed !== 'object' || parsed === null || !('result' in parsed)) {
+        return null;
+      }
+      return {
+        text: parsed.result ?? '',
+        costUsd: parsed.cost_usd ?? null,
+        inputTokens: parsed.usage?.input_tokens ?? null,
+        outputTokens: parsed.usage?.output_tokens ?? null,
+        durationApiMs: parsed.duration_ms ?? null,
+        sessionId: parsed.session_id ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   run({ command, args, cwd, timeout, jobId, onOutput }) {
     return new Promise((resolve) => {
       const task = () => {
@@ -48,6 +73,10 @@ export class Executor extends EventEmitter {
           env: { ...process.env },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
+
+        if (jobId) {
+          this.#processes.set(jobId, { proc, startedAt, pid: proc.pid });
+        }
 
         const timer = setTimeout(() => {
           timedOut = true;
@@ -68,6 +97,7 @@ export class Executor extends EventEmitter {
         proc.on('close', (code) => {
           clearTimeout(timer);
           this.#running--;
+          if (jobId) this.#processes.delete(jobId);
           this.#drain();
 
           const finishedAt = new Date().toISOString();
@@ -80,7 +110,29 @@ export class Executor extends EventEmitter {
             status = 'success';
           }
 
-          const fullOutput = status === 'error' ? `${output}\n\nSTDERR:\n${stderr}` : output;
+          // Try to parse JSON output from claude --output-format json
+          const jsonData = Executor.parseJsonOutput(output);
+
+          let textContent;
+          let costUsd = null;
+          let inputTokens = null;
+          let outputTokens = null;
+          let durationApiMs = null;
+          let sessionId = null;
+
+          if (jsonData) {
+            textContent = jsonData.text;
+            costUsd = jsonData.costUsd;
+            inputTokens = jsonData.inputTokens;
+            outputTokens = jsonData.outputTokens;
+            durationApiMs = jsonData.durationApiMs;
+            sessionId = jsonData.sessionId;
+          } else {
+            // Fallback: treat raw output as plain text (older claude versions)
+            textContent = output;
+          }
+
+          const fullOutput = status === 'error' ? `${textContent}\n\nSTDERR:\n${stderr}` : textContent;
           const parsed = Executor.parseOutput(fullOutput);
 
           resolve({
@@ -90,12 +142,18 @@ export class Executor extends EventEmitter {
             fullOutput: fullOutput.trim(),
             excerpt: parsed.excerpt,
             suggestedActions: parsed.suggestedActions,
+            costUsd,
+            inputTokens,
+            outputTokens,
+            durationApiMs,
+            sessionId,
           });
         });
 
         proc.on('error', (err) => {
           clearTimeout(timer);
           this.#running--;
+          if (jobId) this.#processes.delete(jobId);
           this.#drain();
 
           resolve({
@@ -124,8 +182,23 @@ export class Executor extends EventEmitter {
     }
   }
 
+  getRunning() {
+    const result = [];
+    for (const [jobId, info] of this.#processes) {
+      result.push({ jobId, pid: info.pid, startedAt: info.startedAt });
+    }
+    return result;
+  }
+
+  kill(jobId) {
+    const info = this.#processes.get(jobId);
+    if (!info) return false;
+    info.proc.kill('SIGTERM');
+    return true;
+  }
+
   runClaude({ prompt, cwd, timeout, jobId, onOutput }) {
-    const args = ['--print', '-p', Executor.wrapPrompt(prompt), '--output-format', 'text'];
+    const args = ['--print', '-p', Executor.wrapPrompt(prompt), '--output-format', 'json'];
     return this.run({
       command: 'claude',
       args,

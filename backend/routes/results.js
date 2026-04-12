@@ -22,6 +22,16 @@ export function resultsRoutes(fastify, { store, executor }) {
     }
   });
 
+  fastify.delete('/api/jobs/:id/results/:resultId', async (req, reply) => {
+    const { id, resultId } = req.params;
+    try {
+      await store.deleteResult(id, resultId);
+      return reply.status(204).send();
+    } catch (err) {
+      return reply.status(404).send({ error: err.message });
+    }
+  });
+
   fastify.post('/api/jobs/:id/results/:resultId/followup', async (req, reply) => {
     const { id, resultId } = req.params;
     const { prompt } = req.body;
